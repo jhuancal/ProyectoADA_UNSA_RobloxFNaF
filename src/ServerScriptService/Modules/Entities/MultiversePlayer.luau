@@ -42,7 +42,7 @@ function MultiversePlayer:viajarAEscenario(lineaDestinoId: string)
 end
 
 -- El jugador cierra o abre una puerta en su escenario actual
-function MultiversePlayer:alternarPuerta(lado: "Izquierda" | "Derecha", cerrada: boolean)
+function MultiversePlayer:alternarPuerta(lado: "Izquierda" | "Derecha" | "Norte", cerrada: boolean)
     local estado = self.snapshotManager:obtenerEstadoPresente(self.lineaActual)
     local nodoTimeline = self.timelineTree.nodos[self.lineaActual]
     if not estado or not nodoTimeline then return end
@@ -56,12 +56,17 @@ function MultiversePlayer:alternarPuerta(lado: "Izquierda" | "Derecha", cerrada:
         return
     end
 
+    local valorAnterior = if lado == "Izquierda"
+        then estado.puertaIzquierdaCerrada
+        elseif lado == "Derecha" then estado.puertaDerechaCerrada
+        else estado.puertaNorteCerrada
+
     self:sincronizarConEscenario(nodoTimeline)
     self.snapshotManager:registrarDelta(self.lineaActual, {
         tiempo = estado.tiempo,
         tipo = "ALTERNAR_PUERTA",
         entidadId = lado,
-        valorAnterior = if lado == "Izquierda" then estado.puertaIzquierdaCerrada else estado.puertaDerechaCerrada,
+        valorAnterior = valorAnterior,
         valorNuevo = cerrada,
         relojVectorialStr = self.relojEntidad:toString(),
     })

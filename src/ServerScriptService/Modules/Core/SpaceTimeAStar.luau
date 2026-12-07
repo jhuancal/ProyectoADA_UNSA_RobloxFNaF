@@ -21,7 +21,6 @@ type HeapNode = {
     lineaId: string,
     g: number,
     f: number,
-    camino: { string },
 }
 
 -- Implementación de Cola de Prioridad (Binary Min-Heap) en O(log N)
@@ -88,6 +87,7 @@ function SpaceTimeAStar.new(mapa: any, snapshotManager: any)
 end
 
 -- Calcula la ruta óptima desde nodoOrigen hacia nodoDestino considerando bloqueos de puertas en (lineaId)
+-- Complejidad Temporal: O((|V| + |E|) log |V|) usando Min-Heap + mapa de predecesores (sin clonar arreglos por arista)
 function SpaceTimeAStar:calcularRutaOptima(
     nodoOrigen: string,
     nodoDestino: string,
@@ -97,6 +97,8 @@ function SpaceTimeAStar:calcularRutaOptima(
     local estadoEscenario = self.snapshotManager:obtenerEstadoPresente(lineaId)
     local openSet = MinHeap.new()
     local mejorCostoG: { [string]: number } = {}
+    local padres: { [string]: string } = {}
+    local cerrado: { [string]: boolean } = {}
 
     local hInicial = self.mapa:distanciaHacia(nodoOrigen, nodoDestino)
     openSet:insertar({
@@ -105,51 +107,66 @@ function SpaceTimeAStar:calcularRutaOptima(
         lineaId = lineaId,
         g = 0,
         f = hInicial,
-        camino = { nodoOrigen },
     })
     mejorCostoG[nodoOrigen] = 0
 
     while not openSet:estaVacio() do
         local actual = openSet:extraerMinimo() :: HeapNode
         if actual.nodoEspacial == nodoDestino then
-            return actual.camino, actual.g
+            -- Reconstrucción O(P) mediante mapa de predecesores + inversión in-place
+            local camino: { string } = {}
+            local cursor: string? = nodoDestino
+            while cursor do
+                table.insert(camino, cursor)
+                if cursor == nodoOrigen then
+                    break
+                end
+                cursor = padres[cursor]
+            end
+            local i, j = 1, #camino
+            while i < j do
+                camino[i], camino[j] = camino[j], camino[i]
+                i += 1
+                j -= 1
+            end
+            return camino, actual.g
         end
 
-        for _, vecino in ipairs(self.mapa:obtenerVecinosSinFiltro(actual.nodoEspacial)) do
-            local costoArista = 1
+        if not cerrado[actual.nodoEspacial] then
+            cerrado[actual.nodoEspacial] = true
 
-            -- Si intenta entrar a la Oficina pero la puerta correspondiente está cerrada, penalizar con costo alto
-            if vecino == "Oficina" and estadoEscenario then
-                if actual.nodoEspacial == "PasilloIzquierdo" and estadoEscenario.puertaIzquierdaCerrada then
-                    costoArista = GameConfig.PENALIZACION_PUERTA_CERRADA_ASTAR
-                elseif actual.nodoEspacial == "PasilloDerecho" and estadoEscenario.puertaDerechaCerrada then
-                    costoArista = GameConfig.PENALIZACION_PUERTA_CERRADA_ASTAR
+            for _, vecino in ipairs(self.mapa:obtenerVecinosSinFiltro(actual.nodoEspacial)) do
+                if not cerrado[vecino] then
+                    local costoArista = 1
+
+                    -- Si la arista está bloqueada (por puerta de Oficina cerrada u obstáculo), penalizar con costo alto
+                    if estadoEscenario and self.mapa:aristaEstaBloqueada(actual.nodoEspacial, vecino, estadoEscenario) then
+                        costoArista = GameConfig.PENALIZACION_PUERTA_CERRADA_ASTAR
+                    end
+
+                    -- Si hay un señuelo sonoro activo en el nodo vecino, reduce el costo (atrae al animatrónico)
+                    if estadoEscenario and estadoEscenario.objetos["SenueloSonoro"] then
+                        local senuelo = estadoEscenario.objetos["SenueloSonoro"]
+                        if senuelo.activo and senuelo.nodo == vecino then
+                            costoArista = GameConfig.BONO_SENUELO_ASTAR
+                        end
+                    end
+
+                    local nuevoG = actual.g + costoArista
+                    if mejorCostoG[vecino] == nil or nuevoG < mejorCostoG[vecino] then
+                        mejorCostoG[vecino] = nuevoG
+                        padres[vecino] = actual.nodoEspacial
+                        local h = self.mapa:distanciaHacia(vecino, nodoDestino)
+
+                        openSet:insertar({
+                            nodoEspacial = vecino,
+                            tiempo = actual.tiempo + 1,
+                            lineaId = lineaId,
+                            g = nuevoG,
+                            f = nuevoG + h,
+                        })
+                    end
                 end
-            end
-
-            -- Si hay un señuelo sonoro activo en el nodo vecino, reduce el costo (atrae al animatrónico)
-            if estadoEscenario and estadoEscenario.objetos["SenueloSonoro"] then
-                local senuelo = estadoEscenario.objetos["SenueloSonoro"]
-                if senuelo.activo and senuelo.nodo == vecino then
-                    costoArista = GameConfig.BONO_SENUELO_ASTAR
-                end
-            end
-
-            local nuevoG = actual.g + costoArista
-            if mejorCostoG[vecino] == nil or nuevoG < mejorCostoG[vecino] then
-                mejorCostoG[vecino] = nuevoG
-                local h = self.mapa:distanciaHacia(vecino, nodoDestino)
-                local nuevoCamino = table.clone(actual.camino)
-                table.insert(nuevoCamino, vecino)
-
-                openSet:insertar({
-                    nodoEspacial = vecino,
-                    tiempo = actual.tiempo + 1,
-                    lineaId = lineaId,
-                    g = nuevoG,
-                    f = nuevoG + h,
-                    camino = nuevoCamino,
-                })
             end
         end
     end

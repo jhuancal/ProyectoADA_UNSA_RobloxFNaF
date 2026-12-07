@@ -18,31 +18,75 @@ local NetworkProtocol = require(Shared:WaitForChild("NetworkProtocol"))
 local Modules = ServerScriptService:WaitForChild("Modules")
 local Core = Modules:WaitForChild("Core")
 local GameSession = require(Core:WaitForChild("GameSession"))
+local Map3DSpawner = require(Core:WaitForChild("Map3DSpawner"))
+local MatchmakingService = require(Core:WaitForChild("MatchmakingService"))
 local PlayerActionHandler = require(Core:WaitForChild("PlayerActionHandler"))
 
--- 1. Inicializar los RemoteEvents y la Sesión encapsulada en estado LOBBY
+-- 1. Inicializar los RemoteEvents, Sesión y Matchmaking (Lobby 40 / ReserveServer / Privados)
 local remotos = NetworkProtocol.obtenerRemotos()
 local sesionActual = GameSession.new()
+MatchmakingService.inicializar(sesionActual)
+
+remotos.GetMatchBootstrap.OnServerInvoke = function(player: Player)
+    sesionActual:_asegurarEstadoJugador(player)
+    return MatchmakingService.obtenerEstadoBootstrap(player)
+end
 
 print("================================================================================")
-print("  [LOBBY] Servidor Multiverso 5D listo.")
-print("  Esperando a que el jugador presione 'INICIAR' desde el GUI para comenzar...")
+print("  [LOBBY] Servidor Multiverso 5D listo. Modo:", MatchmakingService.obtenerModoServidor())
+print("  Soporta Lobby 40 (grupos 1/2/4/6/8), ReserveServer y Servidores Privados.")
 print("================================================================================")
 
--- 2. Sincronizar el estado actual con cada jugador que entra o ya está en el servidor
+local function posicionarPersonajeEnOficina(character: Model)
+    local officeSpawn = Map3DSpawner.obtenerSpawnOficina()
+    if not officeSpawn then
+        return
+    end
+    local hrp = character:WaitForChild("HumanoidRootPart", 5) :: BasePart?
+    if hrp and (hrp.Position - officeSpawn.Position).Magnitude > 10 then
+        task.wait()
+        if character.Parent then
+            character:PivotTo(officeSpawn.CFrame + Vector3.new(0, 3.2, 0))
+        end
+    end
+end
+
+-- 2. Sincronizar el estado actual y forzar el spawn dentro de la Oficina generada
 local function sincronizarJugador(player: Player)
+    sesionActual:_asegurarEstadoJugador(player)
+    local officeSpawn = Map3DSpawner.obtenerSpawnOficina()
+    if officeSpawn then
+        player.RespawnLocation = officeSpawn
+    end
+    player.CharacterAdded:Connect(posicionarPersonajeEnOficina)
+    if player.Character then
+        task.defer(posicionarPersonajeEnOficina, player.Character)
+    end
+    MatchmakingService.alEntrarJugador(player)
     remotos.OnGameStateChanged:FireClient(player, sesionActual:obtenerEstado())
+    remotos.OnLobbyStateUpdated:FireClient(player, MatchmakingService.obtenerEstadoLobbyParaJugador(player))
 end
 
 Players.PlayerAdded:Connect(sincronizarJugador)
+Players.PlayerRemoving:Connect(function(player: Player)
+    MatchmakingService.alSalirJugador(player)
+    sesionActual:removerJugador(player)
+end)
 for _, player in ipairs(Players:GetPlayers()) do
     task.defer(sincronizarJugador, player)
 end
 
--- 3. Escuchar la petición de inicio desde el GUI del cliente (ScreenGui o SurfaceGui)
+-- 3. Escuchar la petición de inicio directo (Servidores Privados, Reservados o Solo directo)
 remotos.StartGame.OnServerEvent:Connect(function(player: Player)
     if sesionActual:obtenerEstado() == "PLAYING" then
         warn(string.format("[LOBBY] %s intentó iniciar, pero la noche ya está en curso.", player.Name))
+        return
+    end
+
+    local modo = MatchmakingService.obtenerModoServidor()
+    if modo == "PUBLIC_LOBBY" and sesionActual:obtenerEstado() == "LOBBY" then
+        -- Si hace clic en el botón rápido de inicio en Lobby público, crea/lanza partida Solo (1) o reserva
+        MatchmakingService.crearSalaParaJugador(player, 1)
         return
     end
 

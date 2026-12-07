@@ -38,6 +38,7 @@ function TimelineTree.new(snapshotManager: any)
     self.contadorLineas = 0
     self.enEjecucionGlobal = false
     self.OnBranch = Instance.new("BindableEvent")
+    self.obtenerCargaExtra = nil :: ((lineaId: string) -> number)?
 
     -- Crear la línea temporal raíz L0 en t = 0
     self:crearLineaRaiz()
@@ -122,18 +123,19 @@ function TimelineTree:_iniciarSubrutinaEscenario(nodo: TimelineNode)
             if estado then
                 estado.tiempo = nodo.tiempoActual
 
-                -- Drenaje energético acelerado según uso de puertas funcionales:
-                -- - Con 2 puertas cerradas: drena 1% cada 1 segundo (consumo crítico)
-                -- - Con 1 puerta cerrada: drena 1% cada 2 segundos (consumo rápido)
-                -- - Con 0 puertas cerradas: drena pasivamente cada 5 segundos (consumo base)
+                -- Drenaje energético acelerado según carga total (puertas cerradas + cámaras + luces de puerta)
                 local puertasCerradas = 0
                 if estado.puertaIzquierdaCerrada then puertasCerradas += 1 end
                 if estado.puertaDerechaCerrada then puertasCerradas += 1 end
+                if estado.puertaNorteCerrada then puertasCerradas += 1 end
 
-                local intervaloDrenaje = GameConfig.INTERVALO_DRENAJE_POR_PUERTAS[puertasCerradas] or 5
-                local debeDrenar = (nodo.tiempoActual % intervaloDrenaje) == 0
-                local cantidadDrenaje = if puertasCerradas > 0
-                    then (1 + (if estado.tasaDrenajeEnergia > 1 then 1 else 0))
+                local cargaExtra = if self.obtenerCargaExtra then self.obtenerCargaExtra(nodo.id) else 0
+                local cargaTotal = math.clamp(puertasCerradas + cargaExtra, 0, 5)
+
+                local intervaloDrenaje = GameConfig.INTERVALO_DRENAJE_POR_PUERTAS[cargaTotal] or 5
+                local debeDrenar = if intervaloDrenaje < 1 then true else ((nodo.tiempoActual % math.max(1, math.floor(intervaloDrenaje + 0.5))) == 0)
+                local cantidadDrenaje = if cargaTotal > 0
+                    then (1 + (if estado.tasaDrenajeEnergia > 1 then 1 else 0) + (if intervaloDrenaje < 1 then 1 else 0))
                     else estado.tasaDrenajeEnergia
 
                 if debeDrenar and estado.energia > 0 then

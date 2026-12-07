@@ -25,13 +25,27 @@ local Animatronico = {}
 Animatronico.__index = Animatronico
 setmetatable(Animatronico, { __index = TemporalEntity })
 
+local function pasilloPorLado(lado: string): string
+    if lado == "Izquierda" then
+        return "PasilloIzquierdo"
+    elseif lado == "Derecha" then
+        return "PasilloDerecho"
+    elseif lado == "Norte" then
+        return "PasilloNorte"
+    end
+    return "PasilloIzquierdo"
+end
+
 export type ContextoMultiverso = {
     mapa: any,
     timelineTree: any,
     snapshotManager: any,
     causalGraph: any,
     astar: any,
+    obtenerPosicionJugador: ((desdeNodo: string?, desdeGx: number?, desdeGy: number?) -> (string, number, number))?,
+    verificarCapturaServidor: ((atacante: string, nodo: string, gx: number, gy: number) -> boolean)?,
     onAtraparJugador: ((atacante: string, linea: string, puerta: string) -> ())?,
+    obtenerCamaraActiva: (() -> boolean)?,
 }
 
 function Animatronico.new(nombre: string, intervalo: number, nodoInicial: string, contexto: ContextoMultiverso)
@@ -51,7 +65,10 @@ function Animatronico.new(nombre: string, intervalo: number, nodoInicial: string
     self.snapshotManager = contexto.snapshotManager
     self.causalGraph = contexto.causalGraph
     self.astar = contexto.astar
+    self.obtenerPosicionJugador = contexto.obtenerPosicionJugador
+    self.verificarCapturaServidor = contexto.verificarCapturaServidor
     self.onAtraparJugador = contexto.onAtraparJugador
+    self.obtenerCamaraActiva = contexto.obtenerCamaraActiva
     self.enEjecucion = false
     self.hiloReloj = nil :: thread?
 
@@ -60,7 +77,7 @@ function Animatronico.new(nombre: string, intervalo: number, nodoInicial: string
     if self.snapshotManager and self.snapshotManager.OnDelta then
         self.conDeltaPuerta = self.snapshotManager.OnDelta.Event:Connect(function(lineaId: string, delta: any)
             if delta and delta.tipo == "ALTERNAR_PUERTA" and delta.valorNuevo == true and lineaId == self.lineaActual then
-                local pasilloObjetivo = if delta.entidadId == "Izquierda" then "PasilloIzquierdo" else "PasilloDerecho"
+                local pasilloObjetivo = pasilloPorLado(tostring(delta.entidadId))
                 if self.nodoActual == pasilloObjetivo and not self.esperandoEnPuerta then
                     self:manejarBloqueoDePuerta(pasilloObjetivo)
                 end
@@ -223,6 +240,14 @@ function Animatronico:registrarMovimientoEnSnapshot(nuevoNodo: string, gx: numbe
     end
 end
 
+function Animatronico:obtenerSalaYCeldaJugador(): (string, number, number)
+    if self.obtenerPosicionJugador then
+        return self.obtenerPosicionJugador(self.nodoActual, self.gx, self.gy)
+    end
+    local sx, sy = RoomSpaceConfig.obtenerSpawnSala("Oficina")
+    return "Oficina", sx, sy
+end
+
 -- Movimiento simple bloque a bloque (estilo Pac-Man) hacia una sala destino
 function Animatronico:caminarHaciaSalaPacMan(salaDestino: string, intervaloPaso: number, alLlegar: (() -> ())?)
     if self.esperandoEnPuerta then
@@ -230,28 +255,40 @@ function Animatronico:caminarHaciaSalaPacMan(salaDestino: string, intervaloPaso:
     end
 
     self.estaActivo = true
-    local destX, destY = RoomSpaceConfig.obtenerSpawnSala(salaDestino)
+    local salaJug, jugX, jugY = self:obtenerSalaYCeldaJugador()
+    local destX, destY
+    if salaDestino == salaJug and salaDestino ~= "Oficina" then
+        destX, destY = jugX, jugY
+    else
+        destX, destY = RoomSpaceConfig.obtenerSpawnSala(salaDestino)
+    end
 
     task.spawn(function()
         local estadoInicial = self.snapshotManager and self.snapshotManager:obtenerEstadoPresente(self.lineaActual)
         local camino = RoomSpaceConfig.encontrarCaminoPacMan(self.gx, self.gy, destX, destY, estadoInicial)
 
-        -- Si no hay camino directo (ej. puerta de Oficina cerrada), intentar caminar hasta la puerta
-        if #camino == 0 and salaDestino == "Oficina" then
-            local pasilloObj = if self.nodoActual == "PasilloDerecho" or self.nombre == "Chica"
-                then "PasilloDerecho"
-                else "PasilloIzquierdo"
-            local px, py = RoomSpaceConfig.obtenerSpawnSala(pasilloObj)
-            local caminoPasillo = RoomSpaceConfig.encontrarCaminoPacMan(self.gx, self.gy, px, py, estadoInicial)
-            for _, paso in ipairs(caminoPasillo) do
-                SimClock.esperar(intervaloPaso)
-                if not self.enEjecucion or self.esperandoEnPuerta then return end
-                local celda = RoomSpaceConfig.obtenerCelda(paso.x, paso.y)
-                local salaPaso = if celda and celda.tipo == "FLOOR" and celda.sala then celda.sala else self.nodoActual
-                self:registrarMovimientoEnSnapshot(salaPaso, paso.x, paso.y)
+        -- Si no hay camino directo (ej. puerta de Oficina cerrada), intentar caminar hasta el pasillo más cercano
+        if #camino == 0 then
+            if salaDestino == "Oficina" then
+                local pasilloObj = if self.nodoActual == "PasilloDerecho" or self.nodoActual == "PasilloNorte" or self.nodoActual == "PasilloIzquierdo"
+                    then self.nodoActual
+                    elseif self.nombre == "Chica" then "PasilloDerecho"
+                    else "PasilloIzquierdo"
+                local px, py = RoomSpaceConfig.obtenerSpawnSala(pasilloObj)
+                local caminoPasillo = RoomSpaceConfig.encontrarCaminoPacMan(self.gx, self.gy, px, py, estadoInicial)
+                for _, paso in ipairs(caminoPasillo) do
+                    SimClock.esperar(intervaloPaso)
+                    if not self.enEjecucion or self.esperandoEnPuerta then return end
+                    local celda = RoomSpaceConfig.obtenerCelda(paso.x, paso.y)
+                    local salaPaso = if celda and (celda.tipo == "FLOOR" or celda.tipo == "DOOR_BUTTON") and celda.sala then celda.sala else self.nodoActual
+                    self:registrarMovimientoEnSnapshot(salaPaso, paso.x, paso.y)
+                end
+                self:manejarBloqueoDePuerta(pasilloObj)
+                return
+            elseif self.nodoActual ~= salaDestino then
+                self.estaActivo = false
+                return
             end
-            self:manejarBloqueoDePuerta(pasilloObj)
-            return
         end
 
         for _, paso in ipairs(camino) do
@@ -264,7 +301,7 @@ function Animatronico:caminarHaciaSalaPacMan(salaDestino: string, intervaloPaso:
             if not RoomSpaceConfig.celdaEsTransitable(paso.x, paso.y, estadoActual) then
                 local celda = RoomSpaceConfig.obtenerCelda(paso.x, paso.y)
                 if celda and celda.puerta and celda.puerta.ladoSeguridad then
-                    local pasillo = if celda.puerta.ladoSeguridad == "Izquierda" then "PasilloIzquierdo" else "PasilloDerecho"
+                    local pasillo = pasilloPorLado(celda.puerta.ladoSeguridad)
                     self:manejarBloqueoDePuerta(pasillo)
                 else
                     self.estaActivo = false
@@ -273,8 +310,22 @@ function Animatronico:caminarHaciaSalaPacMan(salaDestino: string, intervaloPaso:
             end
 
             local celda = RoomSpaceConfig.obtenerCelda(paso.x, paso.y)
-            local salaPaso = if celda and celda.tipo == "FLOOR" and celda.sala then celda.sala else self.nodoActual
+            local salaPaso = if celda and (celda.tipo == "FLOOR" or celda.tipo == "DOOR_BUTTON") and celda.sala then celda.sala else self.nodoActual
             self:registrarMovimientoEnSnapshot(salaPaso, paso.x, paso.y)
+
+            if self.verificarCapturaServidor then
+                if self.verificarCapturaServidor(self.nombre, self.nodoActual, self.gx, self.gy) then
+                    if not self.enEjecucion then
+                        return
+                    end
+                end
+            else
+                local curSalaJug, curJugX, curJugY = self:obtenerSalaYCeldaJugador()
+                if curSalaJug ~= "Oficina" and (math.abs(self.gx - curJugX) + math.abs(self.gy - curJugY)) <= 1 then
+                    self:atraparJugador("persecución")
+                    return
+                end
+            end
         end
 
         if not self.enEjecucion or self.esperandoEnPuerta then

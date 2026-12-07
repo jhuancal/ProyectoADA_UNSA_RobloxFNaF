@@ -28,8 +28,10 @@ local DIRS = {
     { dx = 1, dy = 0 },
 }
 
+local KEY_STRIDE = 65536
+
 local function key(x: number, y: number): number
-    return y * 1000 + x
+    return y * KEY_STRIDE + x
 end
 
 local function heuristicaManhattan(x1: number, y1: number, x2: number, y2: number): number
@@ -115,7 +117,13 @@ function GridPathfinder.encontrarCamino(
     })
 
     local encontrado = false
+    local iteraciones = 0
+    local maxIteraciones = 12000
     while #openSet > 0 do
+        iteraciones += 1
+        if iteraciones > maxIteraciones then
+            break
+        end
         local actual = heapPop(openSet) :: NodoHeap
         local kActual = key(actual.x, actual.y)
 
@@ -154,13 +162,21 @@ function GridPathfinder.encontrarCamino(
         return {}
     end
 
+    -- Reconstrucción O(P): inserción al final + inversión in-place
     local camino: { CeldaCamino } = {}
     local currK: number? = kDestino
     while currK and currK ~= kInicio do
-        local cy = math.floor(currK / 1000)
-        local cx = currK % 1000
-        table.insert(camino, 1, { x = cx, y = cy })
+        local cy = math.floor(currK / KEY_STRIDE)
+        local cx = currK % KEY_STRIDE
+        table.insert(camino, { x = cx, y = cy })
         currK = padre[currK]
+    end
+
+    local i, j = 1, #camino
+    while i < j do
+        camino[i], camino[j] = camino[j], camino[i]
+        i += 1
+        j -= 1
     end
 
     return camino

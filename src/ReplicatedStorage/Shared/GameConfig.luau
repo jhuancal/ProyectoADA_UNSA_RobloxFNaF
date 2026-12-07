@@ -14,12 +14,33 @@ local GameConfig = {
     ENERGIA_INICIAL = 100,
     TASA_DRENAJE_INICIAL = 1,
 
-    -- Cada cuántos segundos de SimClock se drena energía según puertas cerradas
+    -- Cada cuántos segundos de SimClock se drena energía según nivel de carga (puertas + cámaras + luces)
     INTERVALO_DRENAJE_POR_PUERTAS = {
         [0] = 5,
-        [1] = 2,
-        [2] = 1,
+        [1] = 2.5,
+        [2] = 1.5,
+        [3] = 1,
+        [4] = 0.7,
+        [5] = 0.5,
     },
+
+    -- Configuración de generación procedural del mapa (prefabs reales 3D/2D)
+    SEMILLA_MAPA_INICIAL = 202611,
+    MODULOS_MAPA_DEFECTO = 16,
+    SPAWN_3D_PROCEDURAL = true, -- Genera Workspace.ProceduralMap3D desde ServerStorage.RoomPrefabs
+
+    -- Lobby / Matchmaking / ReserveServer
+    MAX_JUGADORES_PARTIDA = 8,
+    MAX_JUGADORES_LOBBY = 40,
+    TAMANOS_GRUPO_PERMITIDOS = { 1, 2, 4, 6, 8 },
+
+    -- Expansión Perezosa de Frontera (Lazy Frontier) y Streaming 3D por Radio Activo
+    FRONTERA_RADIO_BFS = 2,
+    FRONTERA_MAX_NUEVOS_POR_PASO = 6,
+    STREAM_RADIO_CARGA_JUGADOR = 3,
+    STREAM_RADIO_MANTENER_JUGADOR = 5,
+    STREAM_COOLDOWN_DESPAWN = 3.0,
+    DISTANCIA_CAPTURA_3D_STUDS = 7.5,
 
     -- Pesos heurísticos de SpaceTimeAStar
     PENALIZACION_PUERTA_CERRADA_ASTAR = 50,
@@ -40,10 +61,10 @@ local GameConfig = {
     ESCALADO_ENOJO = {
         [20] = { Bonnie = 1 },
         [40] = { Bonnie = 1, Chica = 1 },
-        [60] = { Bonnie = 1, Chica = 1, Foxy = 1 },
-        [80] = { Bonnie = 2 },
-        [100] = { Bonnie = 2, Chica = 2 },
-        [120] = { Bonnie = 2, Chica = 2, Foxy = 2 },
+        [60] = { Bonnie = 1, Chica = 1, Foxy = 1, Freddy = 1 },
+        [80] = { Bonnie = 2, Freddy = 1, GoldenFreddy = 2 },
+        [100] = { Bonnie = 2, Chica = 2, Freddy = 1, GoldenFreddy = 2 },
+        [120] = { Bonnie = 2, Chica = 2, Foxy = 2, Freddy = 2, GoldenFreddy = 3 },
     },
 }
 

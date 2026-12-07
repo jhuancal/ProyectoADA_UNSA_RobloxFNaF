@@ -66,6 +66,27 @@ local function analizarGrafo(nodos: { [string]: { string } })
     return dirigido, aristas
 end
 
+local function serializarLayout(layout: any): any
+    if not layout then
+        return nil
+    end
+    return {
+        seed = layout.seed,
+        modo = layout.modo,
+        modules = layout.modules,
+        connections = layout.connections,
+        wallPlugs = layout.wallPlugs,
+        stats = layout.stats,
+    }
+end
+
+function DebugBridge.notificarMapaCambiado(layout: any)
+    remotos.DebugEvento:FireAllClients({
+        tipo = "MAPA_CAMBIADO",
+        layout = serializarLayout(layout),
+    })
+end
+
 function DebugBridge.obtenerEstado()
     if not sesionActualRef then
         return nil
@@ -107,6 +128,7 @@ function DebugBridge.obtenerEstado()
                 energia = if est then est.energia else 100,
                 puertaIzquierdaCerrada = if est then est.puertaIzquierdaCerrada else false,
                 puertaDerechaCerrada = if est then est.puertaDerechaCerrada else false,
+                puertaNorteCerrada = if est then est.puertaNorteCerrada else false,
                 posiciones = copiaPos,
                 posicionesEspaciales = copiaEspacial,
                 relojVectorial = if est then est.relojVectorialStr else "",
@@ -144,15 +166,29 @@ function DebugBridge.obtenerEstado()
         },
         lineas = lineas,
         animatronicos = listaAnims,
+        guardia = if sesionActualRef.guardiaAlfa then {
+            nodoActual = sesionActualRef.guardiaAlfa.nodoActual,
+            gx = sesionActualRef.guardiaAlfa.gx,
+            gy = sesionActualRef.guardiaAlfa.gy,
+            lineaActual = sesionActualRef.guardiaAlfa.lineaActual,
+        } else nil,
         reloj = {
             pausado = SimClock.estaPausado(),
             tiempoSim = SimClock.obtenerTiempo(),
         },
+        layout = serializarLayout(sesionActualRef.layoutActual),
     }
 end
 
 function DebugBridge.conectarSesion(sesion: any)
     sesionActualRef = sesion
+
+    remotos.DebugGetEstado.OnServerInvoke = function(_player: Player)
+        if not RunService:IsStudio() then
+            return nil
+        end
+        return DebugBridge.obtenerEstado()
+    end
 
     if conDelta then
         conDelta:Disconnect()
@@ -253,6 +289,18 @@ remotos.DebugControl.OnServerEvent:Connect(function(_player: Player, accion: str
     elseif accion == "Paso" then
         if SimClock.estaPausado() then
             SimClock.avanzar(tonumber(arg) or 1)
+        end
+    elseif accion == "AleatorizarMapa" then
+        if sesionActualRef and sesionActualRef.aleatorizarMapa then
+            sesionActualRef:aleatorizarMapa(tonumber(arg))
+        end
+    elseif accion == "GenerarPizzeriaCanonica" then
+        if sesionActualRef and sesionActualRef.generarPizzeriaCanonica then
+            sesionActualRef:generarPizzeriaCanonica()
+        end
+    elseif accion == "CambiarVista3D" then
+        if sesionActualRef and sesionActualRef.cambiarModoVista3D then
+            sesionActualRef:cambiarModoVista3D(if arg then tostring(arg) else nil)
         end
     end
 end)

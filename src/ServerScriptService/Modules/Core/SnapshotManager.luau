@@ -34,6 +34,7 @@ export type WorldState = {
     tasaDrenajeEnergia: number,
     puertaIzquierdaCerrada: boolean,
     puertaDerechaCerrada: boolean,
+    puertaNorteCerrada: boolean,
     posicionesAnimatronicos: { [string]: string },
     posicionesEspaciales: { [string]: PosicionEspacial },
     objetos: { [string]: ObjetoEscenario },
@@ -56,11 +57,8 @@ SnapshotManager.__index = SnapshotManager
 
 function SnapshotManager.new()
     local self = setmetatable({}, SnapshotManager)
-    -- Almacena el estado base de cada línea temporal al momento de su creación
     self.estadosBase = {} :: { [string]: WorldState }
-    -- Almacena la lista ordenada de deltas por línea temporal: historialDeltas[lineaId] = { DeltaMutation }
     self.historialDeltas = {} :: { [string]: { DeltaMutation } }
-    -- Caché del estado presente de cada línea temporal para lectura en O(1)
     self.estadoPresente = {} :: { [string]: WorldState }
     self.OnDelta = Instance.new("BindableEvent")
     return self
@@ -98,6 +96,7 @@ function SnapshotManager:clonarEstado(estado: WorldState): WorldState
         tasaDrenajeEnergia = estado.tasaDrenajeEnergia,
         puertaIzquierdaCerrada = estado.puertaIzquierdaCerrada,
         puertaDerechaCerrada = estado.puertaDerechaCerrada,
+        puertaNorteCerrada = estado.puertaNorteCerrada,
         posicionesAnimatronicos = copiaPosiciones,
         posicionesEspaciales = copiaEspaciales,
         objetos = copiaObjetos,
@@ -113,15 +112,20 @@ function SnapshotManager:inicializarLineaRaiz(lineaId: string, relojStr: string)
         tasaDrenajeEnergia = GameConfig.TASA_DRENAJE_INICIAL,
         puertaIzquierdaCerrada = false,
         puertaDerechaCerrada = false,
+        puertaNorteCerrada = false,
         posicionesAnimatronicos = {
             ["Bonnie"] = "Escenario",
             ["Chica"]  = "Escenario",
             ["Foxy"]   = "CuevaPirata",
+            ["Freddy"] = "Escenario",
+            ["GoldenFreddy"] = "Escenario",
         },
         posicionesEspaciales = {
             ["Bonnie"] = { sala = "Escenario",   gx = select(1, RoomSpaceConfig.obtenerSpawnSala("Escenario")),   gy = select(2, RoomSpaceConfig.obtenerSpawnSala("Escenario")) },
             ["Chica"]  = { sala = "Escenario",   gx = select(1, RoomSpaceConfig.obtenerSpawnSala("Escenario")),   gy = select(2, RoomSpaceConfig.obtenerSpawnSala("Escenario")) },
             ["Foxy"]   = { sala = "CuevaPirata", gx = select(1, RoomSpaceConfig.obtenerSpawnSala("CuevaPirata")), gy = select(2, RoomSpaceConfig.obtenerSpawnSala("CuevaPirata")) },
+            ["Freddy"] = { sala = "Escenario",   gx = select(1, RoomSpaceConfig.obtenerSpawnSala("Escenario")),   gy = select(2, RoomSpaceConfig.obtenerSpawnSala("Escenario")) },
+            ["GoldenFreddy"] = { sala = "Escenario", gx = select(1, RoomSpaceConfig.obtenerSpawnSala("Escenario")), gy = select(2, RoomSpaceConfig.obtenerSpawnSala("Escenario")) },
         },
         objetos = {
             ["GeneradorPrincipal"] = { id = "GeneradorPrincipal", nodo = "FuenteEnergia", activo = true, integridad = 100 },
@@ -137,9 +141,6 @@ function SnapshotManager:inicializarLineaRaiz(lineaId: string, relojStr: string)
     return self.estadoPresente[lineaId]
 end
 
--- Reconstruye el estado exacto de una línea temporal L en cualquier instante pasado tObjetivo
--- aplicando únicamente los deltas con tiempo <= tObjetivo sobre el estadoBase.
--- Complejidad: O(k) donde k es el número de deltas en esa línea hasta tObjetivo.
 function SnapshotManager:reconstruirEstadoEn(lineaId: string, tObjetivo: number): WorldState
     local base = self.estadosBase[lineaId]
     assert(base, "Línea temporal no encontrada: " .. tostring(lineaId))
@@ -178,12 +179,15 @@ function SnapshotManager:_aplicarDelta(estado: WorldState, delta: DeltaMutation)
         if estado.energia <= 0 then
             estado.puertaIzquierdaCerrada = false
             estado.puertaDerechaCerrada = false
+            estado.puertaNorteCerrada = false
         end
     elseif delta.tipo == "ALTERNAR_PUERTA" then
         if delta.entidadId == "Izquierda" then
             estado.puertaIzquierdaCerrada = delta.valorNuevo
-        else
+        elseif delta.entidadId == "Derecha" then
             estado.puertaDerechaCerrada = delta.valorNuevo
+        elseif delta.entidadId == "Norte" then
+            estado.puertaNorteCerrada = delta.valorNuevo
         end
     elseif delta.tipo == "MUTAR_OBJETO" then
         local obj = estado.objetos[delta.entidadId]
@@ -192,7 +196,7 @@ function SnapshotManager:_aplicarDelta(estado: WorldState, delta: DeltaMutation)
             obj.activo = if delta.valorNuevo.activo ~= nil then delta.valorNuevo.activo else obj.activo
             obj.integridad = delta.valorNuevo.integridad or obj.integridad
             if delta.entidadId == "GeneradorPrincipal" and obj.integridad < 50 then
-                estado.tasaDrenajeEnergia = 2 -- Si sabotean el generador en el pasado, el drenaje se duplica
+                estado.tasaDrenajeEnergia = 2
             end
         end
     end
@@ -213,7 +217,6 @@ function SnapshotManager:registrarDelta(lineaId: string, delta: DeltaMutation)
     self.OnDelta:Fire(lineaId, delta)
 end
 
--- Crea el estado inicial de una rama hija L_nueva a partir de un salto al pasado (lineaOrigen, tSalto)
 function SnapshotManager:ramificarEstado(lineaOrigen: string, lineaNueva: string, tSalto: number, relojStr: string): WorldState
     local snapshotPasado = self:reconstruirEstadoEn(lineaOrigen, tSalto)
     snapshotPasado.lineaId = lineaNueva
@@ -229,6 +232,23 @@ end
 
 function SnapshotManager:obtenerEstadoPresente(lineaId: string): WorldState
     return self.estadoPresente[lineaId]
+end
+
+function SnapshotManager:reiniciarPosicionesSegunMapa()
+    local function actualizarTabla(mapaEstados: { [string]: WorldState })
+        for _, est in pairs(mapaEstados) do
+            for entidadId, sala in pairs(est.posicionesAnimatronicos) do
+                local sx, sy = RoomSpaceConfig.obtenerSpawnSala(sala)
+                est.posicionesEspaciales[entidadId] = {
+                    sala = sala,
+                    gx = sx,
+                    gy = sy,
+                }
+            end
+        end
+    end
+    actualizarTabla(self.estadosBase)
+    actualizarTabla(self.estadoPresente)
 end
 
 return SnapshotManager

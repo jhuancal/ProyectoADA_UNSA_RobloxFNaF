@@ -1,13 +1,4 @@
 --!strict
---[[
-    AnimatronicConfig.luau
-    Ubicación: ReplicatedStorage.Shared.AnimatronicConfig
-    Propósito:
-    Centraliza todas las constantes de comportamiento, relojes, rutas,
-    velocidades y parámetros de IA de los animatrónicos.
-    Solo contiene datos declarativos (sin funciones).
-]]
-
 local AnimatronicConfig = {
     ENOJO_INICIAL = 1,
     DADO_MAX = 20,
@@ -52,6 +43,27 @@ local AnimatronicConfig = {
         tiempoMinBifurcacion = 15,
         saltoPasadoSegundos = 12,
         puertaAtaque = "izquierda",
+    },
+
+    Freddy = {
+        nombre = "Freddy",
+        intervalo = 6,
+        nodoInicial = "Escenario",
+        velocidadPaso = 0.42,
+        esperaEnPasillo = 4,
+        puertaAtaque = "derecha",
+    },
+
+    -- Golden Freddy: aparición (no camina). Solo se manifiesta si el jugador estuvo mirando
+    -- las cámaras y las baja; si no vuelve a subirlas a tiempo, lo atrapa.
+    GoldenFreddy = {
+        nombre = "GoldenFreddy",
+        intervalo = 10,
+        nodoInicial = "Escenario", -- Posición lógica en reposo (el modelo permanece oculto)
+        duracionAparicion = 7, -- Segundos que tiene el jugador para subir las cámaras
+        distanciaAparicion = 8, -- Studs frente al jugador
+        enfriamiento = 12, -- Segundos de descanso tras ser ahuyentado
+        puertaAtaque = "aparición",
     },
 }
 

@@ -5,11 +5,9 @@
     Propósito (POO - Clase Hija de Animatronico + Bifurcación del Árbol de Multiversos 5D):
     - Reloj interno: 7 segundos.
     - Mecánica de 3 fases en Cueva Pirata.
-    - En Fase 3, ejecuta un sprint por el Pasillo Izquierdo hacia la Oficina.
-    - Si la puerta izquierda está cerrada (arista eliminada), queda bloqueado en PasilloIzquierdo,
-      espera 5 segundos y regresa a CuevaPirata reiniciando a Fase 1.
-    - Si tiene suficiente enojo o detecta bloqueo, puede abrir una brecha temporal creando una
-      nueva rama en TimelineTree.
+    - En Fase 3, ejecuta un sprint rápido por las salas hacia la posición actual del jugador.
+    - Si el jugador está en la Oficina y la puerta izquierda está cerrada, queda bloqueado en
+      PasilloIzquierdo 5 segundos y regresa a CuevaPirata reiniciando a Fase 1.
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -27,7 +25,7 @@ function Foxy.new(contexto: Animatronico.ContextoMultiverso)
     setmetatable(self, Foxy)
 
     self.fase = 1
-    self.maxLineasCreadas = cfg.maxLineasCreadas -- Límite de seguridad para no saturar escenarios
+    self.maxLineasCreadas = cfg.maxLineasCreadas
     self.lineasCreadasPorFoxy = 0
     return self
 end
@@ -39,7 +37,7 @@ function Foxy:volverAOrigen()
 end
 
 function Foxy:ejecutarAccion()
-    if self.esperandoEnPuerta then
+    if self.esperandoEnPuerta or self.estaActivo then
         return
     end
 
@@ -53,8 +51,11 @@ function Foxy:ejecutarAccion()
 
     elseif self.fase == 3 then
         self.estaActivo = true
+        local salaJugador = self:obtenerSalaYCeldaJugador()
 
-        -- Evaluar si Foxy abre una brecha temporal al pasado creando un nuevo escenario en el TimelineTree
+        -- [PROTOTIPO 5D - DESACTIVADO PARA ESTA VERSIÓN]
+        -- La bifurcación temporal al pasado de Foxy queda reservada para una futura actualización.
+        --[[
         if self.timelineTree and self.snapshotManager and self.lineasCreadasPorFoxy < self.maxLineasCreadas then
             local estadoActual = self.snapshotManager:obtenerEstadoPresente(self.lineaActual)
             local tActual = if estadoActual then estadoActual.tiempo else 0
@@ -70,25 +71,38 @@ function Foxy:ejecutarAccion()
                 self:cambiarEscenario(nuevoEscenario.id, "PasilloIzquierdo", nuevoEscenario)
             end
         end
+        ]]
 
+        local destinoSprint = if salaJugador == "Oficina" then "PasilloIzquierdo" else salaJugador
         print(string.format(
-            "  [Foxy | %s] ¡¡ALERTA!! Foxy corre a máxima velocidad bloque a bloque hacia la Oficina!",
-            self.lineaActual
+            "  [Foxy | %s] ¡¡ALERTA!! Foxy corre a máxima velocidad hacia '%s' (vía '%s')!",
+            self.lineaActual, salaJugador, destinoSprint
         ))
 
-        self:caminarHaciaSalaPacMan("Oficina", cfg.velocidadSprint, function()
+        self:caminarHaciaSalaPacMan(destinoSprint, cfg.velocidadSprint, function()
             local estado = self.snapshotManager and self.snapshotManager:obtenerEstadoPresente(self.lineaActual)
             local puertaCerrada = estado and estado.puertaIzquierdaCerrada == true
+            local salaAhora = self:obtenerSalaYCeldaJugador()
 
-            if puertaCerrada then
-                print(string.format(
-                    "  💥 [Foxy | %s] ¡BANG BANG! La puerta izquierda está CERRADA. Foxy golpea la puerta y queda bloqueado.",
-                    self.lineaActual
-                ))
-                self:manejarBloqueoDePuerta("PasilloIzquierdo")
+            if salaAhora == "Oficina" then
+                if puertaCerrada then
+                    print(string.format(
+                        "  💥 [Foxy | %s] ¡BANG BANG! La puerta izquierda está CERRADA. Foxy golpea la puerta y queda bloqueado.",
+                        self.lineaActual
+                    ))
+                    self:manejarBloqueoDePuerta("PasilloIzquierdo")
+                else
+                    self:registrarMovimientoEnSnapshot("Oficina")
+                    print("foxy alcanzo al jugador en Oficina")
+                    self:atraparJugador(cfg.puertaAtaque)
+                end
+            elseif self.nodoActual == salaAhora then
+                self:registrarMovimientoEnSnapshot(salaAhora)
+                print("foxy alcanzo al jugador en " .. salaAhora)
+                self:atraparJugador("persecución")
             else
-                print("foxy esta en la oficina")
-                self:atraparJugador(cfg.puertaAtaque)
+                -- El jugador se movió de sala durante el sprint: seguir persiguiendo en el próximo tick
+                self.estaActivo = false
             end
         end)
     end

@@ -2,19 +2,15 @@
 --[[
     Bonnie.luau
     Ubicación: ServerScriptService.Modules.Bonnie
-    Propósito (POO - Clase Hija de Animatronico + Algoritmo A* y Poda de Candidatos):
+    Propósito (POO - Clase Hija de Animatronico + Búsqueda Heurística A*):
     - Reloj interno: 3 segundos.
-    - Lista de nodos candidatos (habitaciones): {"Backstage", "Comedor", "PasilloIzquierdo"}.
-      (La Oficina ya no forma parte de la lista de candidatos directos).
-    - Mecánica de aproximación: Se van retirando las demás habitaciones del arreglo
-      hasta que la habitación esperada a la que llega es 'PasilloIzquierdo'.
-    - Lógica en PasilloIzquierdo:
-      Al llegar a PasilloIzquierdo, Bonnie espera 5 segundos frente a la puerta.
-      - Si la puerta izquierda está ABIERTA (flag puertaIzquierdaCerrada == false):
-        Bonnie se teletransporta a la Oficina y se emite el mensaje "bonnie esta en la oficina".
-      - Si la puerta izquierda está CERRADA (flag puertaIzquierdaCerrada == true):
-        Se emite el aviso "intento ingresar por el lado izquierdo y no pudo".
-      - En AMBOS casos, Bonnie regresa al 'Escenario' y su lista de habitaciones se reinicia.
+    - Busca activamente al jugador usando SpaceTimeAStar:
+      - Si el jugador está en la Oficina, avanza habitación por habitación hacia 'PasilloIzquierdo'.
+      - Si el jugador salió de la Oficina, lo persigue directamente hacia su sala actual.
+    - Lógica en PasilloIzquierdo (cuando el jugador está en Oficina):
+      Al llegar a PasilloIzquierdo, Bonnie espera frente a la puerta izquierda:
+      - Si la puerta izquierda está ABIERTA: entra a Oficina y atrapa al jugador.
+      - Si la puerta izquierda está CERRADA: regresa al 'Escenario'.
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -39,7 +35,6 @@ end
 
 function Bonnie:reiniciarNodos()
     self.nodosDisponibles = table.clone(cfg.candidatos)
-    print(string.format("  [Bonnie | %s] Candidatos reiniciados: [%s]", self.lineaActual, table.concat(self.nodosDisponibles, ", ")))
 end
 
 function Bonnie:volverAOrigen()
@@ -47,15 +42,50 @@ function Bonnie:volverAOrigen()
     self:registrarMovimientoEnSnapshot(self.lugarDeOrigen)
     self.esperandoEnPuerta = false
     self.estaActivo = false
-    print(string.format("  [Bonnie | %s] Regresó al Escenario y reinició sus nodos candidatos.", self.lineaActual))
+    print(string.format("  [Bonnie | %s] Regresó al Escenario y reinició búsqueda.", self.lineaActual))
 end
 
 function Bonnie:manejarBloqueoDePuerta(pasillo: string)
-    -- Para Bonnie, la espera y verificación en PasilloIzquierdo se gestiona de forma autónoma
     if pasillo == "PasilloIzquierdo" then
         return
     end
     Animatronico.manejarBloqueoDePuerta(self, pasillo)
+end
+
+function Bonnie:_verificarPuertaOficina()
+    self.estaActivo = true
+    self.esperandoEnPuerta = true
+
+    print(string.format(
+        "  👀 [Bonnie | %s] Llegó a 'PasilloIzquierdo'. Esperando %d segundos frente a la puerta...",
+        self.lineaActual, cfg.esperaEnPasillo
+    ))
+
+    SimClock.esperar(cfg.esperaEnPasillo)
+    if not self.enEjecucion then
+        self.esperandoEnPuerta = false
+        self.estaActivo = false
+        return
+    end
+
+    local salaJugActual = self:obtenerSalaYCeldaJugador()
+    if salaJugActual ~= "Oficina" then
+        self.esperandoEnPuerta = false
+        self.estaActivo = false
+        return
+    end
+
+    local estPresente = self.snapshotManager and self.snapshotManager:obtenerEstadoPresente(self.lineaActual)
+    local puertaCerrada = estPresente and estPresente.puertaIzquierdaCerrada == true
+
+    if not puertaCerrada then
+        self:registrarMovimientoEnSnapshot("Oficina")
+        print("bonnie esta en la oficina")
+        self:atraparJugador(cfg.puertaAtaque)
+    else
+        print("intento ingresar por el lado izquierdo y no pudo")
+        self:volverAOrigen()
+    end
 end
 
 function Bonnie:ejecutarAccion()
@@ -63,98 +93,58 @@ function Bonnie:ejecutarAccion()
         return
     end
 
-    if #self.nodosDisponibles == 0 then
-        self:reiniciarNodos()
-    end
-
     local estadoEscenario = self.snapshotManager and self.snapshotManager:obtenerEstadoPresente(self.lineaActual)
     local tActual = if estadoEscenario then estadoEscenario.tiempo else 0
+    local salaJugador = self:obtenerSalaYCeldaJugador()
 
-    -- Filtrar habitaciones disponibles que no sean PasilloIzquierdo
-    local otrasHabitaciones = {}
-    for i, sala in ipairs(self.nodosDisponibles) do
-        if sala ~= "PasilloIzquierdo" then
-            table.insert(otrasHabitaciones, { indice = i, sala = sala })
-        end
+    if salaJugador ~= "Oficina" and self.nodoActual == salaJugador then
+        self:atraparJugador("persecución")
+        return
     end
 
-    local nodoElegido: string
-
-    if #otrasHabitaciones > 0 then
-        -- Se van quitando las demás habitaciones hasta que solo quede PasilloIzquierdo
-        local seleccion = otrasHabitaciones[math.random(1, #otrasHabitaciones)]
-        nodoElegido = seleccion.sala
-        table.remove(self.nodosDisponibles, seleccion.indice)
-    else
-        -- Solo queda PasilloIzquierdo en el arreglo: es el nodo esperado a llegar
-        nodoElegido = "PasilloIzquierdo"
-        local idxPasillo = table.find(self.nodosDisponibles, "PasilloIzquierdo")
-        if idxPasillo then
-            table.remove(self.nodosDisponibles, idxPasillo)
-        end
+    if salaJugador == "Oficina" and self.nodoActual == "PasilloIzquierdo" then
+        task.spawn(function()
+            self:_verificarPuertaOficina()
+        end)
+        return
     end
 
-    -- Consultar con el algoritmo A* el costo real hacia el nodo elegido en el escenario actual
+    local salaObjetivo = if salaJugador == "Oficina" then "PasilloIzquierdo" else salaJugador
+    local siguienteNodo = salaObjetivo
+
     if self.astar then
         local caminoOptimo, costoAStar = self.astar:calcularRutaOptima(
             self.nodoActual,
-            nodoElegido,
+            salaObjetivo,
             self.lineaActual,
             tActual
         )
+        if #caminoOptimo >= 2 then
+            siguienteNodo = caminoOptimo[2]
+        end
         print(string.format(
-            "  [Bonnie | A* en %s] Ruta hacia '%s': [%s] (Costo heurístico f=%.1f)",
-            self.lineaActual, nodoElegido, table.concat(caminoOptimo, " -> "), costoAStar
+            "  [Bonnie | A* en %s] Persiguiendo a '%s' (meta '%s'): [%s] -> paso '%s' (f=%.1f)",
+            self.lineaActual, salaJugador, salaObjetivo, table.concat(caminoOptimo, " -> "), siguienteNodo, costoAStar
         ))
     end
 
-    if nodoElegido == "PasilloIzquierdo" then
-        print(string.format(
-            "  [Bonnie | %s] Desplazándose hacia '%s' (nodo objetivo). Restantes: [%s] | %s",
-            self.lineaActual, nodoElegido, table.concat(self.nodosDisponibles, ", "), self.relojEntidad:toString()
-        ))
-
+    if siguienteNodo == "PasilloIzquierdo" and salaJugador == "Oficina" then
         self:caminarHaciaSalaPacMan("PasilloIzquierdo", cfg.velocidadPaso, function()
-            self.estaActivo = true
-            self.esperandoEnPuerta = true
-
-            print(string.format(
-                "  👀 [Bonnie | %s] Llegó a 'PasilloIzquierdo'. Esperando %d segundos frente a la puerta...",
-                self.lineaActual, cfg.esperaEnPasillo
-            ))
-
-            SimClock.esperar(cfg.esperaEnPasillo)
-            if not self.enEjecucion then return end
-
-            local estPresente = self.snapshotManager and self.snapshotManager:obtenerEstadoPresente(self.lineaActual)
-            local puertaCerrada = estPresente and estPresente.puertaIzquierdaCerrada == true
-
-            if not puertaCerrada then
-                -- Puerta abierta: Bonnie entra a la Oficina y activa la derrota en GameSession
-                self:registrarMovimientoEnSnapshot("Oficina")
-                print("bonnie esta en la oficina")
-                print(string.format("  ⚠️ [Bonnie | %s] ¡bonnie esta en la oficina!", self.lineaActual))
-                self:atraparJugador(cfg.puertaAtaque)
+            local salaAhora = self:obtenerSalaYCeldaJugador()
+            if salaAhora == "Oficina" then
+                self:_verificarPuertaOficina()
             else
-                -- Puerta cerrada: aviso de que intentó ingresar y no pudo
-                print("intento ingresar por el lado izquierdo y no pudo")
-                print(string.format(
-                    "  🚫 [Bonnie | %s] Intento ingresar por el lado izquierdo y no pudo (puerta izquierda cerrada).",
-                    self.lineaActual
-                ))
-
-                self:volverAOrigen()
+                self.estaActivo = false
             end
         end)
     else
-        -- Habitación intermedia (Backstage, Comedor)
-        print(string.format(
-            "  [Bonnie | %s] Caminando hacia '%s' bloque a bloque. Restantes: [%s] | %s",
-            self.lineaActual, nodoElegido, table.concat(self.nodosDisponibles, ", "), self.relojEntidad:toString()
-        ))
-
-        self:caminarHaciaSalaPacMan(nodoElegido, cfg.velocidadPaso, function()
-            self.estaActivo = false
+        self:caminarHaciaSalaPacMan(siguienteNodo, cfg.velocidadPaso, function()
+            local salaAhora = self:obtenerSalaYCeldaJugador()
+            if salaAhora ~= "Oficina" and self.nodoActual == salaAhora then
+                self:atraparJugador("persecución")
+            else
+                self.estaActivo = false
+            end
         end)
     end
 end

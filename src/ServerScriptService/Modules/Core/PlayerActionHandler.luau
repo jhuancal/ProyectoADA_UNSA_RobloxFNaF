@@ -9,6 +9,7 @@
 ]]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local RoomSpaceConfig = require(Shared:WaitForChild("RoomSpaceConfig"))
 
@@ -19,11 +20,28 @@ function PlayerActionHandler.procesar(player: Player, sesion: any, accion: any)
         return
     end
 
+    if accion.tipo == "ALEATORIZAR_MAPA" then
+        -- Seguridad: solo permitido en Studio (herramienta de depuración) y fuera de partida
+        if not RunService:IsStudio() or sesion:obtenerEstado() == "PLAYING" then
+            warn(string.format("[PlayerActionHandler] %s intentó ALEATORIZAR_MAPA sin permiso.", player.Name))
+            return
+        end
+        if sesion.aleatorizarMapa then
+            sesion:aleatorizarMapa(tonumber(accion.semilla))
+        end
+        return
+    end
+
     if sesion:obtenerEstado() ~= "PLAYING" then
         return
     end
 
     if accion.tipo == "MOVER_JUGADOR" and type(accion.nodo) == "string" then
+        -- Seguridad: teletransporte 2D restringido únicamente a Roblox Studio (Debug GUI)
+        if not RunService:IsStudio() then
+            warn(string.format("[PlayerActionHandler] %s intentó MOVER_JUGADOR fuera de Studio.", player.Name))
+            return
+        end
         if not sesion.mapa or not sesion.mapa.nodos or not sesion.mapa.nodos[accion.nodo] then
             warn(string.format("[PlayerActionHandler] %s envió nodo inválido: %s", player.Name, tostring(accion.nodo)))
             return
@@ -59,7 +77,7 @@ function PlayerActionHandler.procesar(player: Player, sesion: any, accion: any)
         ))
 
     elseif accion.tipo == "ALTERNAR_PUERTA" then
-        if accion.lado ~= "Izquierda" and accion.lado ~= "Derecha" then
+        if accion.lado ~= "Izquierda" and accion.lado ~= "Derecha" and accion.lado ~= "Norte" then
             warn(string.format("[PlayerActionHandler] %s envió lado de puerta inválido: %s", player.Name, tostring(accion.lado)))
             return
         end
@@ -75,6 +93,13 @@ function PlayerActionHandler.procesar(player: Player, sesion: any, accion: any)
             "  [SERVIDOR - PUERTA] %s solicitó alternar puerta %s (resultado: %s)",
             player.Name, accion.lado, tostring(exito)
         ))
+    elseif accion.tipo == "ESTABLECER_CAMARA" and type(accion.activa) == "boolean" then
+        local salaId = if type(accion.salaId) == "string" then accion.salaId else nil
+        if sesion.establecerCamaraJugador then
+            sesion:establecerCamaraJugador(player, accion.activa, salaId)
+        elseif sesion.establecerCamaraActiva then
+            sesion:establecerCamaraActiva(accion.activa)
+        end
     end
 end
 
